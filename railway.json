@@ -1,0 +1,1 @@
+{"$schema":"https://railway.com/railway.schema.json","build":{"buildCommand":"npm run build","builder":"NIXPACKS"},"deploy":{"restartPolicyMaxRetries":3,"restartPolicyType":"ON_FAILURE","startCommand":"node dist/server.js"}}
