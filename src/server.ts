@@ -72,6 +72,42 @@ async function runProbe(): Promise<void> {
   }
 }
 
+/**
+ * Log this deployment's real public egress IP at boot. The HSP gateway is
+ * IP-allowlisted, so the deploy logs must show which source IP our outbound
+ * calls actually leave from. Best-effort only: never blocks or crashes boot.
+ */
+async function logEgressIp(): Promise<void> {
+  try {
+    const res = await fetch("https://www.cloudflare.com/cdn-cgi/trace", {
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`trace HTTP ${res.status}`);
+    const body = await res.text();
+    const ip = body
+      .split("\n")
+      .find((line) => line.startsWith("ip="))
+      ?.slice("ip=".length)
+      .trim();
+    if (!ip) throw new Error("trace response had no ip= line");
+    console.log(`[egress] public ip: ${ip}`);
+    return;
+  } catch (err) {
+    console.error(
+      `[egress] cloudflare trace failed (${err instanceof Error ? err.message : String(err)}); trying ipify`,
+    );
+  }
+  try {
+    const res = await fetch("https://api.ipify.org", { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error(`ipify HTTP ${res.status}`);
+    const ip = (await res.text()).trim();
+    if (!ip) throw new Error("ipify returned an empty body");
+    console.log(`[egress] public ip: ${ip}`);
+  } catch (err) {
+    console.error(`[egress] FAILED to determine public ip: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function doSettle(amountUsd?: string): Promise<SettleResult> {
   if (!wallets) throw new Error("Wallets not loaded (missing keys)");
   if (state.running) throw new Error("A settlement is already running");
@@ -171,6 +207,7 @@ ${last?.error ? `<div class="card">Last run note: ${last.error}</div>` : ""}
 app.listen(config.port, () => {
   console.log(`[server] SettleAgent v${VERSION} listening on :${config.port}`);
   console.log(`[server] buyer=${wallets?.buyer.address ?? "n/a"} worker=${wallets?.worker.address ?? "n/a"}`);
+  void logEgressIp();
   void runProbe().then(async () => {
     if (process.env.AUTO_SETTLE === "1") {
       console.log("[server] AUTO_SETTLE=1 — running one settlement");
