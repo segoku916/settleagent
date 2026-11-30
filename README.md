@@ -39,28 +39,38 @@ https://testnet-explorer.hskchain.net
 - `src/config.ts` — env-driven config (MCP URL, RPC, chain, token, keys file).
 - `src/mcp-client.ts` — thin wrapper over `@modelcontextprotocol/sdk`
   (Streamable HTTP): `listTools()`, `callTool()`, typed `getChainConfig()`.
+- `src/keys.ts` — wallet loading from env vars (`BUYER_PRIVATE_KEY` /
+  `WORKER_PRIVATE_KEY`) or the local keys file. Keys are never logged.
+- `src/settle.ts` — the settlement engine: the full HSP flow with a balance
+  pre-check, pre-signing verification of the gateway's EIP-712 typed data
+  (chain, token, from/to, exact `token_total_raw`, price+10% cap, ≤1 h
+  validity), local signing, polling, and an independent on-chain confirmation
+  (worker USDC balance delta via public RPC). Every step is logged as a
+  `[settle]` line, so host deploy logs carry the evidence trail.
+- `src/server.ts` — Express server: one-page dashboard, `GET /health`,
+  `GET /api/status`, `POST /api/probe`, `POST /api/settle`. Runs a read-only
+  probe on boot; with `AUTO_SETTLE=1` it also executes one settlement.
+- `src/settle-cli.ts` — one-shot settlement runner (prints the result JSON).
 - `src/probe.ts` — connectivity probe (see below).
-- Day 2: task store (SQLite), agent runner, Express API + one-page dashboard.
-- Wallets: two fresh testnet keypairs (buyer + worker) in
-  `../keys/testnet-wallets.json` (mode 600, never committed).
+- Wallets: two testnet keypairs (buyer `0xb216470F29a3c924245b38531BeF7Ae6Cfdaa6e7`,
+  worker `0xCD8a084F4D99BDC85E078887F9abd601c7b99835`). Private keys live only
+  in the local keys file (mode 600) or the host's secret store — never in git.
 
-## Run the probe
+## Run it
 
 ```bash
 npm install
-npm run probe        # tsx src/probe.ts
-# or, after npm run build:
-npm start            # node dist/probe.js
+npm run build
+npm start            # dashboard + API on :8787 (PORT env respected)
+npm run probe        # connectivity probe only (tsx src/probe.ts)
+npm run settle       # one-shot: execute ONE full settlement, print result JSON
 ```
 
-The probe connects to the MCP server, prints server info + the tool list,
-calls `get_chain_config`, and exits 0 on success.
-
-> ⚠️ **Egress warning:** the build VM's egress IP is Cloudflare-blocked at
-> `mcp-qa.hashkeymerchant.com` (verified Day 1 with curl *and* the official
-> SDK — it is an IP-level block, not a client problem). Run the probe from an
-> unblocked egress (Railway). A 403 from the build VM is expected and says
-> nothing about the server.
+> ⚠️ **Egress warning:** the HSP QA MCP host is IP-allowlisted per team. Our
+> allowlisted egress is the Railway deployment (152.55.180.45, ✅ confirmed
+> 30 Nov 2026). The build VM's traffic egresses over an IPv6 proxy address
+> that is not on the allowlist, so a 403 from the VM is expected and says
+> nothing about the server — run anything MCP-facing from Railway.
 
 ## Configuration
 
@@ -71,12 +81,13 @@ testnet and need no credentials.
 
 - [x] Day 1 verification — **Track 2 GO** (MCP flow, testnet, sandbox USDC all verified)
 - [x] Project scaffold + MCP client wrapper + probe
-- [x] Buyer/worker testnet keypairs generated (addresses in the build log)
-- [ ] Probe passes from Railway egress (Day 2, first step)
-- [ ] Faucet: 1 HSK gas to each wallet (https://hashkeychain.net/faucet)
-- [ ] Sandbox USDC into the buyer wallet (known bottleneck — resolve early)
-- [ ] Full settlement loop on testnet (task → delivery → payment → receipt)
-- [ ] Dashboard page with settlement log + explorer links
-- [ ] Safety pass: verify `prepare_payment` typed data before signing (chain,
-      token, exact amount, payee, ≤1 h validity) + per-tx spend cap
-- [ ] README final, demo video (≤3 min), DoraHacks submission (needs Variou's go)
+- [x] Buyer/worker testnet keypairs generated
+- [x] QA IP allowlist granted for the Railway egress (✅, 30 Nov 2026)
+- [x] Full settlement engine (order → prepare → verify → sign → finalize →
+      submit → poll) + dashboard page with settlement log and explorer links
+- [x] Safety pass: typed-data verification before signing + spend cap +
+      buyer-balance pre-check (stops cleanly instead of signing a doomed payment)
+- [x] Faucet: HSK gas to both wallets (done during Track 1)
+- [ ] Sandbox USDC into the buyer wallet (faucet https://hashkeychain.net/faucet —
+      the one remaining input for a live settled payment)
+- [ ] First live settled payment on QA + demo video + DoraHacks submission
